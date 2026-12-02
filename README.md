@@ -9,7 +9,7 @@
 
 [🇨🇳 **中文**](README.md) · [🇬🇧 English](README_EN.md)
 
-[✨ 亮点](#亮点) · [🚀 使用方法](#使用方法) · [📦 文件一览](#文件一览) · [📊 代理组结构](#代理组结构) · [⚙️ 可定制点](#可定制点) · [🔍 FAQ](#faq) · [📜 CHANGELOG](CHANGELOG.md)
+[✨ 亮点](#亮点) · [🚀 使用方法](#使用方法) · [📦 文件一览](#文件一览) · [📊 代理组结构](#代理组结构) · [⚙️ 可定制点](#可定制点) · [🔍 FAQ](#faq) · [🔄 流量处理流程](#-流量处理流程) · [⭐ Star History](#-star-history) · [📜 CHANGELOG](CHANGELOG.md)
 
 ---
 
@@ -184,38 +184,53 @@ Bettbox 版可在面板勾选开关关闭任意分组,该组不生成,指向它�
 
 ## 🔄 流量处理流程
 
-<details>
-<summary>点击展开 — 从 DNS 到代理的完整链路</summary>
-
-下面以一个真实请求(应用要下载 Steam 内容 `steampipe.akamaized.net`)为线索,展示从 DNS 查询到上游代理的完整链路。
-
-<div style="background-color: #ffffff; padding: 14px; border-radius: 6px;">
+从顶部沿实线追踪请求。以桌面版 Steam 下载请求 `steampipe.akamaized.net` 为例，沿 fake IP 分支可以追踪到国内 DNS 和 CDN 出口。虚线标出移动端差异和 Bettbox 生成配置时的回退。
 
 ```mermaid
-flowchart LR
-    A[App 请求<br/>steampipe.akamaized.net] --> B[fake-ip 模式<br/>DNS 拦截]
-    B --> C[nameserver-policy<br/>路由到国内或境外 DoH]
-    C --> D[返回 fake-IP<br/>198.18.x.x]
-    D --> E[规则匹配<br/>首匹配胜]
-    E --> F[代理组调度<br/>Select Node / 功能组]
-    F --> G[节点池<br/>HK / JP / US / SG / TW / Others]
+---
+config:
+  flowchart:
+    nodeSpacing: 22
+    rankSpacing: 32
+    padding: 9
+---
+flowchart TD
+    app([应用请求域名]) --> filter{"DNS 查询命中<br/>fake-ip-filter？"}
+    filter -->|命中| real["按域名策略查国内 / 境外 DoH<br/>返回真实 IP"]
+    filter -->|未命中| fake["返回 fake IP<br/>例如 198.18.x.x"]
+
+    real -->|连接时可用嗅探域名| rules{"按规则顺序匹配<br/>首条命中即停止"}
+    fake -->|连接时从映射恢复域名| rules
+    variants["移动版及 Bettbox<br/>Steam CDN 走通用规则<br/><br/>Bettbox · 生成配置时<br/>禁用组沿回退链改写目标<br/>Telegram → Social Media<br/>→ Fallback"] -.-> rules
+
+    rules -->|直连规则| direct["DIRECT<br/>国内流量及桌面 Steam CDN"]
+    rules -->|拒绝规则| reject["REJECT<br/>例如指定域名的 UDP"]
+    rules -->|组规则或 MATCH| target["服务及拦截 → 对应组<br/>proxy → Select Node<br/>MATCH → Fallback"]
+
+    direct --> lookup["按需解析真实 IP<br/>桌面 Steam CDN 用国内 DoH"]
+    lookup --> directOut([直连目标服务或 CDN])
+    reject --> rejectOut([拒绝连接])
+    target --> group["按面板策略选择上游<br/>也可执行组内的 DIRECT / REJECT<br/>拦截组默认 REJECT"]
+    group -->|选中节点| proxyOut(["经代理节点出站<br/>手选或按测试、容错、均衡选点"])
+
+    classDef entry fill:#17365d,stroke:#5b82b2,color:#ffffff,stroke-width:2px;
+    classDef dns fill:#eaf4ff,stroke:#6590c3,color:#142e4d;
+    classDef decision fill:#fff2cb,stroke:#aa791e,color:#4e3207,stroke-width:2px;
+    classDef config fill:#f2edf9,stroke:#9478b3,color:#3e2c54,stroke-dasharray:4 3;
+    classDef directFlow fill:#e8f6ed,stroke:#50896a,color:#173e2a;
+    classDef rejectFlow fill:#fcecef,stroke:#b96775,color:#5a2430;
+    classDef proxyFlow fill:#eaf0fb,stroke:#6886bb,color:#23385e;
+    class app entry;
+    class filter,rules decision;
+    class real,fake dns;
+    class variants config;
+    class direct,lookup,directOut directFlow;
+    class reject,rejectOut rejectFlow;
+    class target,group,proxyOut proxyFlow;
+    linkStyle default stroke:#74869b,stroke-width:1.5px;
 ```
 
-</div>
-
-**关键节点说明:**
-
-| 阶段 | 要点 |
-|------|------|
-| ① DNS | `fake-ip-filter` 命中 → 走真实 IP(局域网 / QQ 微信 / Windows Captive) |
-| ① DNS | `nameserver-policy` 匹配 Steam CDN → 国内 DoH → 国内 CDN IP |
-| ① DNS | 其他域名 → 境外 DoH(Cloudflare / OpenDNS / Mullvad)或 fallback 二次验证 |
-| ② 规则 | 规则链首条命中即终止:Steam CDN → DIRECT / QUIC 阻断 → REJECT / … |
-| ② 规则 | 功能组精确命中 → Apple / Google / AI / OpenCode / Steam |
-| ② 规则 | `RULE-SET,proxy` → `Select Node`；`MATCH` → `Fallback` |
-| ③ 调度 | 代理组最终汇聚到节点池,按 url-test / fallback / load-balance 选出节点 |
-
-</details>
+解析真实 IP 时，`nameserver-policy` 为匹配的域名指定国内或境外 DoH，未命中策略时使用默认 DNS 配置。图中的 `Fallback` 是规则链末尾的兜底策略组。
 
 ## 提交规范
 
@@ -247,3 +262,12 @@ flowchart LR
 运行 `node --test`、`node tools/core-check.cjs` 和 `node tools/provider-check.cjs`。运行脚本无 npm 依赖；这些 Node 工具只用于开发与 CI。
 
 变更通过 `fix/*` 分支和 PR 合入 main。main 的 `required-ci` 必须成功；完成真实客户端验收后，手动触发 `release.yml` 发布。具体流程与验收记录见 [发布指南](docs/RELEASING.md)。
+
+## ⭐ Star History
+
+<a href="https://www.star-history.com/#mowangmowang/clash-rule-scripts&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=mowangmowang/clash-rule-scripts&amp;type=date&amp;theme=dark">
+    <img src="https://api.star-history.com/svg?repos=mowangmowang/clash-rule-scripts&amp;type=date" alt="Clash Rule Scripts 的 GitHub Stars 累计趋势图">
+  </picture>
+</a>
