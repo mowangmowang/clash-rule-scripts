@@ -9,6 +9,8 @@
 
 [🇨🇳 中文](README.md) · [🇬🇧 English](README_EN.md)
 
+[🔄 Traffic Flow](#-traffic-flow) · [⭐ Star History](#-star-history)
+
 ---
 
 ## ✨ Highlights
@@ -182,38 +184,53 @@ Open any JS file — the top section contains "constants". Edit and save to appl
 
 ## 🔄 Traffic Flow
 
-<details>
-<summary>Click to expand — full path from DNS to upstream proxy</summary>
-
-The following walkthrough traces a real request (the app downloading Steam content from `steampipe.akamaized.net`) from DNS resolution to upstream proxy selection.
-
-<div style="background-color: #ffffff; padding: 14px; border-radius: 6px;">
+Follow the solid arrows from top to bottom. For a desktop Steam download from `steampipe.akamaized.net`, the fake IP branch leads to domestic DNS and a direct connection to the CDN. The dotted arrow marks mobile routing differences and Bettbox's fallback when it generates the config.
 
 ```mermaid
-flowchart LR
-    A[App requests<br/>steampipe.akamaized.net] --> B[fake-ip mode<br/>DNS intercept]
-    B --> C[nameserver-policy<br/>routes to domestic or overseas DoH]
-    C --> D[Return fake-IP<br/>198.18.x.x]
-    D --> E[Rule matching<br/>first match wins]
-    E --> F[Proxy group dispatch<br/>Select Node / functional groups]
-    F --> G[Node pool<br/>HK / JP / US / SG / TW / Others]
+---
+config:
+  flowchart:
+    nodeSpacing: 22
+    rankSpacing: 32
+    padding: 9
+---
+flowchart TD
+    app([App requests a domain]) --> filter{"DNS query matches<br/>fake-ip-filter?"}
+    filter -->|Match| real["Domestic or overseas DoH<br/>Returns a real IP"]
+    filter -->|No match| fake["Returns a fake IP<br/>e.g. 198.18.x.x"]
+
+    real -->|Sniff hostname if available| rules{"Check rules in order<br/>First match wins"}
+    fake -->|Recover domain from mapping| rules
+    variants["Mobile and Bettbox<br/>Steam CDN uses general rules<br/><br/>Bettbox · config generation<br/>Rewrite disabled group targets<br/>Telegram → Social Media<br/>→ Fallback"] -.-> rules
+
+    rules -->|Direct rule| direct["DIRECT<br/>Domestic traffic and<br/>desktop Steam CDN"]
+    rules -->|Reject rule| reject["REJECT<br/>e.g. UDP for specific domains"]
+    rules -->|Group rule or MATCH| target["Service and block rules → groups<br/>proxy → Select Node<br/>MATCH → Fallback"]
+
+    direct --> lookup["Resolve the real IP as needed<br/>Desktop Steam CDN uses<br/>domestic DoH"]
+    lookup --> directOut([Connect directly to the service or CDN])
+    reject --> rejectOut([Reject the connection])
+    target --> group["Use the group's selected policy<br/>DIRECT or REJECT if offered<br/>Block groups default to REJECT"]
+    group -->|Node selected| proxyOut(["Connect via proxy node<br/>Manual, latency test,<br/>failover or load balancing"])
+
+    classDef entry fill:#17365d,stroke:#5b82b2,color:#ffffff,stroke-width:2px;
+    classDef dns fill:#eaf4ff,stroke:#6590c3,color:#142e4d;
+    classDef decision fill:#fff2cb,stroke:#aa791e,color:#4e3207,stroke-width:2px;
+    classDef config fill:#f2edf9,stroke:#9478b3,color:#3e2c54,stroke-dasharray:4 3;
+    classDef directFlow fill:#e8f6ed,stroke:#50896a,color:#173e2a;
+    classDef rejectFlow fill:#fcecef,stroke:#b96775,color:#5a2430;
+    classDef proxyFlow fill:#eaf0fb,stroke:#6886bb,color:#23385e;
+    class app entry;
+    class filter,rules decision;
+    class real,fake dns;
+    class variants config;
+    class direct,lookup,directOut directFlow;
+    class reject,rejectOut rejectFlow;
+    class target,group,proxyOut proxyFlow;
+    linkStyle default stroke:#74869b,stroke-width:1.5px;
 ```
 
-</div>
-
-**Key points:**
-
-| Stage | Detail |
-|-------|--------|
-| ① DNS | `fake-ip-filter` hit → real IP (LAN / QQ WeChat / Windows Captive) |
-| ① DNS | `nameserver-policy` matches Steam CDN → domestic DoH → domestic CDN IP |
-| ① DNS | Other domains → overseas DoH (Cloudflare / OpenDNS / Mullvad) or fallback verification |
-| ② Rules | First match wins: Steam CDN → DIRECT / QUIC block → REJECT / … |
-| ② Rules | Functional group exact match → Apple / Google / AI / OpenCode / Steam |
-| ② Rules | `RULE-SET,proxy` → `Select Node`; `MATCH` → `Fallback` |
-| ③ Dispatch | All groups converge on the node pool, selected via url-test / fallback / load-balance |
-
-</details>
+When resolving a real IP, `nameserver-policy` selects domestic or overseas DoH for matching domains. Other domains use the default DNS configuration. `Fallback` is the policy group used by the final `MATCH` rule.
 
 ## Commit Convention
 
@@ -245,3 +262,12 @@ This project references the following third-party open-source resources:
 Run `node --test`, `node tools/core-check.cjs`, and `node tools/provider-check.cjs`. Runtime scripts have no npm dependencies; the Node tools are for development and CI only.
 
 Use a `fix/*` branch and PR to merge changes into main. The `required-ci` check must pass. After real client acceptance, manually dispatch `release.yml`. See the [release guide](docs/RELEASING.md) for the process and evidence format.
+
+## ⭐ Star History
+
+<a href="https://www.star-history.com/#mowangmowang/clash-rule-scripts&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=mowangmowang/clash-rule-scripts&amp;type=date&amp;theme=dark">
+    <img src="https://api.star-history.com/svg?repos=mowangmowang/clash-rule-scripts&amp;type=date" alt="Cumulative GitHub stars for Clash Rule Scripts">
+  </picture>
+</a>
